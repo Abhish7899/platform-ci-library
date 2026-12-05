@@ -1,7 +1,18 @@
+def runWithOptionalGitHub(String credId, Closure body) {
+    if (credId) {
+        withCredentials([string(credentialsId: credId, variable: 'GITHUB_TOKEN')]) {
+            body()
+        }
+    } else {
+        body()
+    }
+}
+
 def call(Map config = [:]) {
     def envName         = config.env ?: error("Missing 'env' parameter")
     def layer           = config.layer ?: error("Missing 'layer' parameter")
     def requireApproval = config.containsKey('requireApproval') ? config.requireApproval : (envName == 'prod')
+    def githubCredId    = config.githubCredId ?: ''
 
     pipeline {
         agent none
@@ -17,13 +28,17 @@ def call(Map config = [:]) {
                 agent any
                 steps {
                     dir("live/${envName}/${layer}") {
-                        sh '''
-                            set -euo pipefail
-                            terraform fmt -check -recursive
-                            terraform init -input=false
-                            terraform validate
-                            terraform plan -input=false -out=tfplan
-                        '''
+                        script {
+                            runWithOptionalGitHub(githubCredId) {
+                                sh '''
+                                    set -euo pipefail
+                                    terraform fmt -check -recursive
+                                    terraform init -input=false
+                                    terraform validate
+                                    terraform plan -input=false -out=tfplan
+                                '''
+                            }
+                        }
                         stash name: "tfplan-${envName}-${layer}", includes: 'tfplan'
                     }
                 }
@@ -49,11 +64,15 @@ def call(Map config = [:]) {
                 steps {
                     dir("live/${envName}/${layer}") {
                         unstash "tfplan-${envName}-${layer}"
-                        sh '''
-                            set -euo pipefail
-                            terraform init -input=false
-                            terraform apply -input=false tfplan
-                        '''
+                        script {
+                            runWithOptionalGitHub(githubCredId) {
+                                sh '''
+                                    set -euo pipefail
+                                    terraform init -input=false
+                                    terraform apply -input=false tfplan
+                                '''
+                            }
+                        }
                     }
                 }
             }
